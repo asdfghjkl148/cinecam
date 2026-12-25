@@ -51,6 +51,12 @@ final class CameraEngine: NSObject, ObservableObject {
     private var frameCount = 0
     private var configNote = "未开始"
 
+    // 横竖屏
+    private var landscape = false
+    private var videoOrientation: AVCaptureVideoOrientation = .portrait
+    private var trackingOrientation = false
+    private var orientationObserver: NSObjectProtocol?
+
     // 手动参数
     @Published var frameRate: Double = 30
     @Published var iso: Float = 100
@@ -82,12 +88,76 @@ final class CameraEngine: NSObject, ObservableObject {
                 return
             }
             AVCaptureDevice.requestAccess(for: .audio) { _ in
-                self.configureIfNeeded()
+                DispatchQueue.main.async {
+                    self.startOrientationTracking()
+                    self.updateVideoOrientation()
+                    self.configureIfNeeded()
+                }
             }
         }
     }
 
+    // MARK: - 横竖屏
+
+    /// 界面几何方向变化时调用（主线程）。录制中旋转会先保存当前这段再切换
+    func setLandscape(_ isLandscape: Bool) {
+        if landscape != isLandscape {
+            if isRecording { stopRecording() }
+            landscape = isLandscape
+        }
+        updateVideoOrientation()
+    }
+
+    /// 按当前界面方向更新取流方向（主线程调用）
+    func updateVideoOrientation() {
+        var o: AVCaptureVideoOrientation = .portrait
+        if let scene = activeWindowScene() {
+            switch scene.interfaceOrientation {
+            case .landscapeLeft: o = .landscapeRight
+            case .landscapeRight: o = .landscapeLeft
+            case .portraitUpsideDown: o = .portraitUpsideDown
+            default: o = .portrait
+            }
+        }
+        let oIsLandscape = (o == .landscapeLeft || o == .landscapeRight)
+        if oIsLandscape != landscape {
+            // 旋转动画过程中 scene 方向可能还是旧的，以界面几何为准
+            o = landscape ? .landscapeRight : .portrait
+        }
+        videoOrientation = o
+        sessionQueue.async { [weak self] in
+            guard let self = self,
+                  let conn = self.videoOutput.connection(with: .video),
+                  conn.isVideoOrientationSupported else { return }
+            if conn.videoOrientation != o {
+                conn.videoOrientation = o
+            }
+        }
+    }
+
+    private func activeWindowScene() -> UIWindowScene? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+    }
+
+    private func startOrientationTracking() {
+        guard !trackingOrientation else { return }
+        trackingOrientation = true
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        orientationObserver = NotificationCenter.default.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                self?.updateVideoOrientation()
+            }
+        }
+    }
+
+    deinit {
+        if let ob = orientationObserver { NotificationCenter.default.removeObserver(ob) }
+        if trackingOrientation { UIDevice.current.endGeneratingDeviceOrientationNotifications() }
+    }
+
     func configureIfNeeded() {
+        let initialOrientation = videoOrientation
         sessionQueue.async { [weak self] in
             guard let self = self else { return }
             if self.isConfigured { return }
@@ -123,7 +193,7 @@ final class CameraEngine: NSObject, ObservableObject {
             if outOK {
                 self.session.addOutput(self.videoOutput)
                 if let conn = self.videoOutput.connection(with: .video), conn.isVideoOrientationSupported {
-                    conn.videoOrientation = .portrait
+                    conn.videoOrientation = initialOrientation
                 }
             }
 
@@ -343,11 +413,13 @@ final class CameraEngine: NSObject, ObservableObject {
     private func startRecording() {
         guard !isRecording else { return }
         guard let dev = device else { showToast("相机还没准备好"); return }
-        let w = Int(CMVideoFormatDescriptionGetDimensions(dev.activeFormat.formatDescription).height)
-        let h = Int(CMVideoFormatDescriptionGetDimensions(dev.activeFormat.formatDescription).width)
-        // 竖屏旋转后：宽 = 短边(1080)，高 = 长边(1920)
-        let vw = min(w, h)
-        let vh = max(w, h)
+        let dims = CMVideoFormatDescriptionGetDimensions(dev.activeFormat.formatDescription)
+        let longSide = Int(max(dims.width, dims.height))
+        let shortSide = Int(min(dims.width, dims.height))
+        // 取流已经按当前界面方向旋转：横屏 1920×1080，竖屏 1080×1920
+        let isLand = landscape
+        let vw = isLand ? longSide : shortSide
+        let vh = isLand ? shortSide : longSide
 
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("cinecam-\(Int(Date().timeIntervalSince1970)).mp4")
         try? FileManager.default.removeItem(at: url)

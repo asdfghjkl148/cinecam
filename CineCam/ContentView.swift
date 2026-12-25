@@ -40,6 +40,8 @@ struct ContentView: View {
     @State private var showFilters = false
     @State private var showDebug = false
 
+    @Environment(\.verticalSizeClass) private var vSize
+
     enum PanelKind: String {
         case iso = "ISO"
         case shutter = "快门"
@@ -51,79 +53,28 @@ struct ContentView: View {
     private let timer = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
+        GeometryReader { geo in
+            let land = geo.size.width > geo.size.height
+            ZStack {
+                Color.black.ignoresSafeArea()
 
-            CameraPreviewView(view: engine.previewView)
-                .ignoresSafeArea()
+                CameraPreviewView(view: engine.previewView)
+                    .ignoresSafeArea()
 
-            // 网格
-            if engine.showGrid {
-                GeometryReader { geo in
-                    Path { p in
-                        for i in 1...2 {
-                            let x = geo.size.width * CGFloat(i) / 3
-                            p.move(to: CGPoint(x: x, y: 0)); p.addLine(to: CGPoint(x: x, y: geo.size.height))
-                            let y = geo.size.height * CGFloat(i) / 3
-                            p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: geo.size.width, y: y))
-                        }
-                    }
-                    .stroke(Color.white.opacity(0.35), lineWidth: 1)
+                if engine.showGrid { gridLayer }
+                if engine.showLevel { levelLayer }
+
+                if land {
+                    landscapeControls
+                } else {
+                    portraitControls
                 }
-                .allowsHitTesting(false)
+
+                if showDebug { debugPanel(land: land) }
             }
-
-            // 水平仪
-            if engine.showLevel {
-                GeometryReader { geo in
-                    let leveled = abs(level.roll) < 1.5
-                    ZStack {
-                        Capsule()
-                            .fill(leveled ? Color.green : Color.white)
-                            .frame(width: 160, height: 2)
-                            .rotationEffect(.degrees(level.roll))
-                        Rectangle()
-                            .fill(leveled ? Color.green : Color.white)
-                            .frame(width: 2, height: 12)
-                    }
-                    .position(x: geo.size.width / 2, y: geo.size.height / 2)
-                }
-                .allowsHitTesting(false)
-            }
-
-            // 前端控制层
-            VStack(spacing: 0) {
-                topBar
-                chipsRow
-                Spacer()
-                if let p = panel {
-                    controlPanel(p)
-                }
-                if showFilters {
-                    filterStrip
-                }
-                bottomBar
-            }
-
-            if showDebug {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("诊断（再点左上角 CineCam 关闭）")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(.yellow)
-                    ForEach(Array(engine.diagText.components(separatedBy: "\n").enumerated()), id: \.offset) { _, line in
-                        Text(line)
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(.white)
-                    }
-                }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 12))
-                .padding(.horizontal, 14)
-                .padding(.top, 56)
-                .frame(maxHeight: .infinity, alignment: .top)
-                .allowsHitTesting(false)
-            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .onAppear { engine.setLandscape(land) }
+            .onChange(of: land) { v in engine.setLandscape(v) }
         }
         .statusBarHidden(true)
         .onReceive(timer) { _ in
@@ -145,19 +96,103 @@ struct ContentView: View {
                 Text(t)
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
                     .background(Color.black.opacity(0.75), in: Capsule())
-                    .padding(.top, 74)
+                    .padding(.horizontal, 24)
+                    .padding(.top, vSize == .compact ? 10 : 74)
                     .transition(.opacity)
             }
         }
     }
 
+    // MARK: - 辅助层
+
+    private var gridLayer: some View {
+        GeometryReader { geo in
+            Path { p in
+                for i in 1...2 {
+                    let x = geo.size.width * CGFloat(i) / 3
+                    p.move(to: CGPoint(x: x, y: 0)); p.addLine(to: CGPoint(x: x, y: geo.size.height))
+                    let y = geo.size.height * CGFloat(i) / 3
+                    p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: geo.size.width, y: y))
+                }
+            }
+            .stroke(Color.white.opacity(0.35), lineWidth: 1)
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
+
+    private var levelLayer: some View {
+        GeometryReader { geo in
+            let leveled = abs(level.roll) < 1.5
+            ZStack {
+                Capsule()
+                    .fill(leveled ? Color.green : Color.white)
+                    .frame(width: 160, height: 2)
+                    .rotationEffect(.degrees(level.roll))
+                Rectangle()
+                    .fill(leveled ? Color.green : Color.white)
+                    .frame(width: 2, height: 12)
+            }
+            .position(x: geo.size.width / 2, y: geo.size.height / 2)
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
+
+    // MARK: - 竖屏 / 横屏 控制层
+
+    private var portraitControls: some View {
+        VStack(spacing: 0) {
+            topBar(land: false)
+            chipsRow
+            Spacer()
+            if let p = panel {
+                controlPanel(p, land: false)
+            }
+            if showFilters {
+                filterStrip
+            }
+            bottomBar(land: false)
+        }
+    }
+
+    private var landscapeControls: some View {
+        VStack(spacing: 0) {
+            topBar(land: true)
+            Spacer()
+            if let p = panel {
+                controlPanel(p, land: true)
+            }
+            if showFilters {
+                filterStrip
+            }
+            bottomBar(land: true)
+        }
+        .overlay(alignment: .topTrailing) {
+            sideColumn(compact: true)
+                .padding(.top, 46)
+                .padding(.trailing, 8)
+        }
+    }
+
+    private func sideColumn(compact: Bool) -> some View {
+        VStack(spacing: compact ? 6 : 8) {
+            sideButton("ISO", .iso, compact: compact)
+            sideButton("快门", .shutter, compact: compact)
+            sideButton("白平衡", .wb, compact: compact)
+            sideButton("对焦", .focus, compact: compact)
+            sideButton("变焦", .zoom, compact: compact)
+        }
+    }
+
     // MARK: 顶栏
 
-    private var topBar: some View {
-        HStack {
+    private func topBar(land: Bool) -> some View {
+        HStack(spacing: 8) {
             Button {
                 showDebug.toggle()
             } label: {
@@ -170,6 +205,9 @@ struct ContentView: View {
                         .foregroundStyle(.white)
                 }
             }
+            if land {
+                chipsInline
+            }
             Spacer()
             if engine.isRecording {
                 HStack(spacing: 6) {
@@ -179,23 +217,29 @@ struct ContentView: View {
                         .foregroundStyle(.white)
                 }
             }
-            Spacer()
+            Spacer(minLength: 4)
             Text("1080P · \(Int(engine.frameRate))FPS")
                 .font(.system(size: 12, weight: .semibold, design: .monospaced))
                 .foregroundStyle(.white.opacity(0.85))
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 6)
+        .padding(.horizontal, land ? 10 : 16)
+        .padding(.top, land ? 4 : 8)
+        .padding(.bottom, land ? 4 : 6)
         .background(Color.black.opacity(0.35))
     }
 
-    private var chipsRow: some View {
-        HStack(spacing: 8) {
+    private var chipsInline: some View {
+        HStack(spacing: 6) {
             chip("网格", engine.showGrid) { engine.showGrid.toggle() }
             chip("水平仪", engine.showLevel) { engine.showLevel.toggle() }
             chip("斑马纹", engine.showZebra) { engine.showZebra.toggle() }
             chip("2.39", engine.letterbox) { engine.letterbox.toggle() }
+        }
+    }
+
+    private var chipsRow: some View {
+        HStack(spacing: 8) {
+            chipsInline
             Spacer()
         }
         .padding(.horizontal, 14)
@@ -216,24 +260,25 @@ struct ContentView: View {
 
     // MARK: 右侧参数按钮
 
-    private func sideButton(_ title: String, _ kind: PanelKind) -> some View {
+    private func sideButton(_ title: String, _ kind: PanelKind, compact: Bool) -> some View {
         Button {
             withAnimation(.easeOut(duration: 0.15)) {
                 panel = (panel == kind) ? nil : kind
+                if panel != nil { showFilters = false }
             }
         } label: {
             Text(title)
-                .font(.system(size: 12, weight: .bold))
+                .font(.system(size: compact ? 11 : 12, weight: .bold))
                 .foregroundStyle(panel == kind ? Color.black : Color.white)
-                .frame(width: 54, height: 34)
+                .frame(width: compact ? 48 : 54, height: compact ? 28 : 34)
                 .background(panel == kind ? Color.yellow : Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
         }
     }
 
     // MARK: 参数面板
 
-    private func controlPanel(_ p: PanelKind) -> some View {
-        VStack(spacing: 10) {
+    private func controlPanel(_ p: PanelKind, land: Bool) -> some View {
+        VStack(spacing: land ? 8 : 10) {
             HStack {
                 Text(p.rawValue)
                     .font(.headline)
@@ -332,10 +377,11 @@ struct ContentView: View {
                 }
             }
         }
-        .padding(14)
+        .padding(land ? 10 : 14)
+        .frame(maxWidth: land ? CGFloat(440) : CGFloat.infinity)
         .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 14))
-        .padding(.horizontal, 14)
-        .padding(.bottom, 8)
+        .padding(.horizontal, land ? 70 : 14)
+        .padding(.bottom, land ? 4 : 8)
     }
 
     private func toggleButton(_ title: String, action: @escaping () -> Void) -> some View {
@@ -375,9 +421,8 @@ struct ContentView: View {
 
     // MARK: 底栏
 
-    private var bottomBar: some View {
+    private func bottomBar(land: Bool) -> some View {
         HStack(alignment: .center) {
-            // 右侧参数按钮竖列放在底栏上方右侧，这里放拍照
             Button {
                 engine.capturePhoto()
             } label: {
@@ -400,15 +445,15 @@ struct ContentView: View {
                 ZStack {
                     Circle()
                         .stroke(Color.white, lineWidth: 4)
-                        .frame(width: 76, height: 76)
+                        .frame(width: land ? 62 : 76, height: land ? 62 : 76)
                     if engine.isRecording {
                         RoundedRectangle(cornerRadius: 8)
                             .fill(Color.red)
-                            .frame(width: 30, height: 30)
+                            .frame(width: land ? 24 : 30, height: land ? 24 : 30)
                     } else {
                         Circle()
                             .fill(Color.red)
-                            .frame(width: 60, height: 60)
+                            .frame(width: land ? 48 : 60, height: land ? 48 : 60)
                     }
                 }
             }
@@ -433,23 +478,41 @@ struct ContentView: View {
                 .frame(width: 64, height: 52)
             }
         }
-        .padding(.horizontal, 22)
-        .padding(.top, 8)
-        .padding(.bottom, 14)
+        .padding(.horizontal, land ? 36 : 22)
+        .padding(.top, land ? 4 : 8)
+        .padding(.bottom, land ? 4 : 14)
         .background(Color.black.opacity(0.55))
         .overlay(alignment: .topTrailing) {
-            // 参数按钮竖列（放在底栏右侧上方）
-            VStack(spacing: 8) {
-                sideButton("ISO", .iso)
-                sideButton("快门", .shutter)
-                sideButton("白平衡", .wb)
-                sideButton("对焦", .focus)
-                sideButton("变焦", .zoom)
+            if !land {
+                // 竖屏：参数按钮竖列放在底栏右侧上方
+                sideColumn(compact: false)
+                    .padding(.trailing, 10)
+                    .offset(y: -240)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
             }
-            .padding(.trailing, 10)
-            .offset(y: -240)
-            .frame(maxWidth: .infinity, alignment: .trailing)
         }
+    }
+
+    // MARK: 诊断面板
+
+    private func debugPanel(land: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("诊断（再点左上角 CineCam 关闭）")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(.yellow)
+            ForEach(Array(engine.diagText.components(separatedBy: "\n").enumerated()), id: \.offset) { _, line in
+                Text(line)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(.white)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: land ? CGFloat(560) : CGFloat.infinity, alignment: .leading)
+        .background(Color.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 12))
+        .padding(.horizontal, 14)
+        .padding(.top, land ? 10 : 56)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .allowsHitTesting(false)
     }
 
     private func timeString(_ t: TimeInterval) -> String {
