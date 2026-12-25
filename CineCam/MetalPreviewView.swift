@@ -5,12 +5,14 @@ import CoreImage
 /// 用 Metal 实时预览套了滤镜的 CIImage
 final class MetalPreviewView: MTKView {
     private let ciContext: CIContext
+    private let cmdQueue: MTLCommandQueue
     private var image: CIImage?
     private let imageLock = NSLock()
 
     init() {
         let dev = MTLCreateSystemDefaultDevice()!
         ciContext = CIContext(mtlDevice: dev)
+        cmdQueue = dev.makeCommandQueue()!
         super.init(frame: .zero, device: dev)
         colorPixelFormat = .bgra8Unorm
         framebufferOnly = true
@@ -39,8 +41,7 @@ final class MetalPreviewView: MTKView {
     override func draw(_ rect: CGRect) {
         guard let drawable = currentDrawable,
               let rpd = currentRenderPassDescriptor,
-              let queue = commandQueue,
-              let cmd = queue.makeCommandBuffer() else { return }
+              let cmd = cmdQueue.makeCommandBuffer() else { return }
 
         // 先清屏为黑色
         if let enc = cmd.makeRenderCommandEncoder(descriptor: rpd) {
@@ -60,8 +61,8 @@ final class MetalPreviewView: MTKView {
                 let w = ext.width * scale
                 let h = ext.height * scale
                 let dest = CGRect(x: (dSize.width - w) / 2, y: (dSize.height - h) / 2, width: w, height: h)
-                ciContext.draw(img, in: ext, toMTLTexture: drawable.texture, commandBuffer: cmd,
-                               bounds: dest, colorSpace: CGColorSpaceCreateDeviceRGB())
+                ciContext.render(img, toMTLTexture: drawable.texture, commandBuffer: cmd,
+                                 bounds: dest, colorSpace: CGColorSpaceCreateDeviceRGB())
             }
         }
         cmd.present(drawable)

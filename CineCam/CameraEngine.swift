@@ -155,7 +155,7 @@ final class CameraEngine: NSObject, ObservableObject {
             let curISO = min(max(dev.iso, isoMin), isoMax)
             let curShutter = CMTimeGetSeconds(dev.exposureDuration)
             let shIdx = self.shutterOptions.enumerated().min(by: { abs($0.element - curShutter) < abs($1.element - curShutter) })?.offset ?? 4
-            let zMax = min(dev.maxVideoZoomFactor, 8.0)
+            let zMax = min(dev.maxAvailableVideoZoomFactor, 8.0)
 
             DispatchQueue.main.async {
                 self.frameRate = chosenFPS
@@ -243,7 +243,7 @@ final class CameraEngine: NSObject, ObservableObject {
             guard let self = self, let d = self.device else { return }
             do {
                 try d.lockForConfiguration()
-                let clamped = min(max(z, 1.0), min(d.maxVideoZoomFactor, 8.0))
+                let clamped = min(max(z, 1.0), min(d.maxAvailableVideoZoomFactor, 8.0))
                 d.videoZoomFactor = clamped
                 d.unlockForConfiguration()
             } catch { }

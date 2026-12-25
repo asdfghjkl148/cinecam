@@ -32,7 +32,7 @@ enum FilmFilter: String, CaseIterable, Identifiable {
         var out = image
         if self != .none {
             if let cube = FilmFilter.colorCube(for: self) {
-                out = cube.applyingFilter("CIColorCube", parameters: [
+                out = out.applyingFilter("CIColorCube", parameters: [
                     "inputCubeDimension": 32,
                     "inputCubeData": cube
                 ])
