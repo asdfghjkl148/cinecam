@@ -1,0 +1,41 @@
+name: CineCam
+options:
+  bundleIdPrefix: com.asdfghjkl
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+
+targets:
+  CineCam:
+    type: application
+    platform: iOS
+    sources:
+      - path: CineCam
+    info:
+      path: CineCam/Info.plist
+      properties:
+        CFBundleDisplayName: CineCam
+        CFBundleShortVersionString: "1.0.0"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        ITSAppUsesNonExemptEncryption: false
+        UIRequiresFullScreen: true
+        NSCameraUsageDescription: "用于取景拍摄照片和视频"
+        NSMicrophoneUsageDescription: "用于录制视频时的声音"
+        NSPhotoLibraryAddUsageDescription: "用于把拍摄的照片和视频保存到相册"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.asdfghjkl.cinecam
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_STYLE: Manual
+        DEVELOPMENT_TEAM: ""
