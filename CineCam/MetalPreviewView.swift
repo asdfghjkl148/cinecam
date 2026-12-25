@@ -61,7 +61,7 @@ final class MetalPreviewView: MTKView {
                 let w = ext.width * scale
                 let h = ext.height * scale
                 let dest = CGRect(x: (dSize.width - w) / 2, y: (dSize.height - h) / 2, width: w, height: h)
-                ciContext.render(img, toMTLTexture: drawable.texture, commandBuffer: cmd,
+                ciContext.render(img, to: drawable.texture, commandBuffer: cmd,
                                  bounds: dest, colorSpace: CGColorSpaceCreateDeviceRGB())
             }
         }
