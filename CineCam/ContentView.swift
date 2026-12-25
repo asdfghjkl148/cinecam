@@ -38,6 +38,7 @@ struct ContentView: View {
     @StateObject private var level = LevelMonitor()
     @State private var panel: PanelKind? = nil
     @State private var showFilters = false
+    @State private var showDebug = false
 
     enum PanelKind: String {
         case iso = "ISO"
@@ -103,9 +104,32 @@ struct ContentView: View {
                 }
                 bottomBar
             }
+
+            if showDebug {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("诊断（再点左上角 CineCam 关闭）")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.yellow)
+                    ForEach(Array(engine.diagText.components(separatedBy: "\n").enumerated()), id: \.offset) { _, line in
+                        Text(line)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(.white)
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 12))
+                .padding(.horizontal, 14)
+                .padding(.top, 56)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .allowsHitTesting(false)
+            }
         }
         .statusBarHidden(true)
-        .onReceive(timer) { _ in engine.updateRecordingTimer() }
+        .onReceive(timer) { _ in
+            engine.updateRecordingTimer()
+            engine.refreshDiag(includeAverage: showDebug)
+        }
         .onAppear {
             engine.requestPermissionAndStart()
         }
@@ -134,9 +158,18 @@ struct ContentView: View {
 
     private var topBar: some View {
         HStack {
-            Text("CineCam")
-                .font(.system(size: 15, weight: .heavy, design: .rounded))
-                .foregroundStyle(.white)
+            Button {
+                showDebug.toggle()
+            } label: {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(engine.framesFlowing ? Color.green : Color.gray)
+                        .frame(width: 7, height: 7)
+                    Text("CineCam")
+                        .font(.system(size: 15, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.white)
+                }
+            }
             Spacer()
             if engine.isRecording {
                 HStack(spacing: 6) {

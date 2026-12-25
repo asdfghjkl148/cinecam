@@ -44,6 +44,12 @@ final class CameraEngine: NSObject, ObservableObject {
     @Published var showZebra = false
     @Published var letterbox = false
     @Published var toast: String?
+    @Published var diagText = ""
+    @Published var framesFlowing = false
+
+    // 诊断计数
+    private var frameCount = 0
+    private var configNote = "未开始"
 
     // 手动参数
     @Published var frameRate: Double = 30
@@ -93,14 +99,43 @@ final class CameraEngine: NSObject, ObservableObject {
                   let vInput = try? AVCaptureDeviceInput(device: dev),
                   self.session.canAddInput(vInput) else {
                 self.session.commitConfiguration()
+                self.configNote = "找不到后置摄像头"
                 DispatchQueue.main.async { self.showToast("找不到后置摄像头") }
                 return
             }
             self.session.addInput(vInput)
             self.device = dev
 
-            // 1080p，优先 24fps，没有就用 30fps
+            // 麦克风
+            var hasMic = false
+            if let mic = AVCaptureDevice.default(for: .audio),
+               let aInput = try? AVCaptureDeviceInput(device: mic),
+               self.session.canAddInput(aInput) {
+                self.session.addInput(aInput)
+                hasMic = true
+            }
+
+            // 视频输出
+            self.videoOutput.alwaysDiscardsLateVideoFrames = true
+            self.videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+            self.videoOutput.setSampleBufferDelegate(self, queue: self.videoQueue)
+            var outOK = self.session.canAddOutput(self.videoOutput)
+            if outOK {
+                self.session.addOutput(self.videoOutput)
+                if let conn = self.videoOutput.connection(with: .video), conn.isVideoOrientationSupported {
+                    conn.videoOrientation = .portrait
+                }
+            }
+
+            // 音频输出
+            self.audioOutput.setSampleBufferDelegate(self, queue: self.audioQueue)
+            if self.session.canAddOutput(self.audioOutput) {
+                self.session.addOutput(self.audioOutput)
+            }
+
+            // 1080p，优先 24fps，没有就用 30fps。放在加完输入输出之后设，避免被 session 改回默认格式
             var chosenFPS: Double = 30
+            var fmtNote = ""
             let candidates = dev.formats.filter { f in
                 let d = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
                 return d.width == 1920 && d.height == 1080
@@ -120,35 +155,20 @@ final class CameraEngine: NSObject, ObservableObject {
                     dev.activeVideoMinFrameDuration = dur
                     dev.activeVideoMaxFrameDuration = dur
                     dev.unlockForConfiguration()
-                } catch { }
-            }
-
-            // 麦克风
-            if let mic = AVCaptureDevice.default(for: .audio),
-               let aInput = try? AVCaptureDeviceInput(device: mic),
-               self.session.canAddInput(aInput) {
-                self.session.addInput(aInput)
-            }
-
-            // 视频输出
-            self.videoOutput.alwaysDiscardsLateVideoFrames = true
-            self.videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
-            self.videoOutput.setSampleBufferDelegate(self, queue: self.videoQueue)
-            if self.session.canAddOutput(self.videoOutput) {
-                self.session.addOutput(self.videoOutput)
-            }
-            if let conn = self.videoOutput.connection(with: .video), conn.isVideoOrientationSupported {
-                conn.videoOrientation = .portrait
-            }
-
-            // 音频输出
-            self.audioOutput.setSampleBufferDelegate(self, queue: self.audioQueue)
-            if self.session.canAddOutput(self.audioOutput) {
-                self.session.addOutput(self.audioOutput)
+                } catch {
+                    fmtNote = "设格式失败:\(error.localizedDescription)"
+                }
+            } else {
+                fmtNote = "没找到1080p格式"
             }
 
             self.session.commitConfiguration()
             self.session.startRunning()
+
+            let fd = CMVideoFormatDescriptionGetDimensions(dev.activeFormat.formatDescription)
+            let conn = self.videoOutput.connection(with: .video)
+            let connOK = conn?.isEnabled == true
+            self.configNote = "格式\(fd.width)x\(fd.height)@\(Int(chosenFPS)) 输出\(outOK ? "✓" : "✗") 连接\(connOK ? "✓" : "✗") 麦克风\(hasMic ? "✓" : "✗") \(fmtNote)"
 
             let isoMin = dev.activeFormat.minISO
             let isoMax = min(dev.activeFormat.maxISO, 3200)
@@ -165,6 +185,16 @@ final class CameraEngine: NSObject, ObservableObject {
                 self.shutterIndex = shIdx
                 self.zoomMax = zMax
                 self.isConfigured = true
+            }
+
+            // 看门狗：3 秒内一帧都没来就提示看诊断
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                self.stateLock.lock()
+                let fc = self.frameCount
+                self.stateLock.unlock()
+                if fc == 0 {
+                    self.showToast("相机没出画面：点左上角 CineCam 看诊断信息")
+                }
             }
         }
     }
@@ -260,6 +290,7 @@ final class CameraEngine: NSObject, ObservableObject {
 
         stateLock.lock()
         latestClean = img
+        frameCount += 1
         stateLock.unlock()
 
         var out = img
@@ -457,6 +488,61 @@ final class CameraEngine: NSObject, ObservableObject {
                 self?.showToast(ok ? "视频已保存到相册" : "视频保存失败：\(err?.localizedDescription ?? "")")
             }
         }
+    }
+
+    // MARK: - 诊断
+
+    func refreshDiag(includeAverage: Bool) {
+        stateLock.lock()
+        let fc = frameCount
+        stateLock.unlock()
+
+        let flowing = fc > 0
+        if flowing != framesFlowing { framesFlowing = flowing }
+
+        let ext = previewView.lastImageExtent
+        var lines: [String] = []
+        lines.append("帧 \(fc) · 绘制成功 \(previewView.drawOK)/\(previewView.drawAttempts)")
+        lines.append("图像 \(Int(ext.width))×\(Int(ext.height)) · 屏幕画布 \(Int(previewView.drawableSize.width))×\(Int(previewView.drawableSize.height))")
+        lines.append("相机 \(session.isRunning ? "运行中" : "未运行")")
+        lines.append(configNote)
+        if previewView.lastError != "-" {
+            lines.append("渲染异常: \(previewView.lastError)")
+        }
+        if includeAverage {
+            lines.append("滤镜后画面均值 \(debugAverageRGB())")
+        }
+        let text = lines.joined(separator: "\n")
+        if text != diagText { diagText = text }
+    }
+
+    /// 把最新一帧（套过滤镜）缩到 8×8 读一下平均颜色，用来判断是“画面本身是黑的”还是“显示环节出问题”
+    private func debugAverageRGB() -> String {
+        stateLock.lock()
+        let img = latestClean
+        stateLock.unlock()
+        guard let img = img else { return "暂无图像" }
+        let attrs: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: 8,
+            kCVPixelBufferHeightKey as String: 8
+        ]
+        var pbOut: CVPixelBuffer?
+        guard CVPixelBufferCreate(kCFAllocatorDefault, 8, 8, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &pbOut) == kCVReturnSuccess,
+              let buf = pbOut else { return "缓冲创建失败" }
+        ciContext.render(img, to: buf, bounds: CGRect(x: 0, y: 0, width: 8, height: 8), colorSpace: CGColorSpaceCreateDeviceRGB())
+        CVPixelBufferLockBaseAddress(buf, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buf, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buf)?.assumingMemoryBound(to: UInt8.self) else { return "读取失败" }
+        let bpr = CVPixelBufferGetBytesPerRow(buf)
+        var r = 0, g = 0, b = 0
+        for y in 0..<8 {
+            for x in 0..<8 {
+                let p = base + y * bpr + x * 4
+                b += Int(p[0]); g += Int(p[1]); r += Int(p[2])
+            }
+        }
+        return "R\(r / 64) G\(g / 64) B\(b / 64)"
     }
 
     // MARK: - 提示
